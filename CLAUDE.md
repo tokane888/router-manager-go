@@ -52,16 +52,6 @@ cd services/batch
 go run cmd/batch/main.go
 ```
 
-### リンティング
-
-```bash
-# golangci-lintの実行（任意のGoモジュールディレクトリから）
-golangci-lint run
-
-# 一部の問題を自動修正
-golangci-lint run --fix
-```
-
 ### フォーマット
 
 ```bash
@@ -84,17 +74,6 @@ go mod tidy
 
 # すべてのモジュールを更新
 find . -name go.mod -exec dirname {} \; | xargs -I {} sh -c 'cd {} && go mod tidy'
-```
-
-### Gitフック
-
-```bash
-# gitフックのインストール（リポジトリルートから実行）
-lefthook install
-
-# フックを手動で実行
-lefthook run pre-commit
-lefthook run pre-push
 ```
 
 ## アーキテクチャの決定事項
