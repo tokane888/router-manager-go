@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/joho/godotenv"
 	"github.com/tokane888/router-manager-go/pkg/db"
 	"github.com/tokane888/router-manager-go/pkg/logger"
 	"github.com/tokane888/router-manager-go/services/batch/internal/infrastructure/dns"
@@ -27,13 +26,10 @@ type Config struct {
 
 // NewConfig loads configuration from environment variables and defaults
 // Priority: environment variables > defaults
+// 本番環境ではprocdのinitスクリプトから環境変数を渡す
 func NewConfig(version string) (*Config, error) {
 	// Determine environment from environment variable
 	env := getEnv("ENV", "local")
-
-	// Load environment file (optional)
-	envFile := ".env/.env." + env
-	_ = godotenv.Load(envFile) // Ignore error if file doesn't exist
 
 	maxConcurrency, err := getIntEnv("MAX_CONCURRENCY", 10)
 	if err != nil {
@@ -87,6 +83,7 @@ func NewConfig(version string) (*Config, error) {
 	cfg := &Config{
 		Env: env,
 		Logger: logger.Config{
+			Env:        env,
 			AppVersion: version,
 			Level:      logLevel,
 			Format:     logFormat,
@@ -94,13 +91,15 @@ func NewConfig(version string) (*Config, error) {
 		DNS: dns.DNSConfig{
 			Timeout:       dnsTimeout,
 			RetryAttempts: dnsRetryAttempts,
+			Server:        getEnv("DNS_SERVER", "8.8.8.8"),
 		},
 		NFTables: firewall.NFTablesManagerConfig{
 			DryRun:         nftablesDryRun,
 			CommandTimeout: nftablesTimeout,
-			Family:         getEnv("NFTABLES_FAMILY", "ip"),
-			Table:          getEnv("NFTABLES_TABLE", "filter"),
-			Chain:          getEnv("NFTABLES_CHAIN", "OUTPUT"),
+			Family:         getEnv("NFTABLES_FAMILY", "inet"),
+			Table:          getEnv("NFTABLES_TABLE", "router_manager"),
+			Chain:          getEnv("NFTABLES_CHAIN", "forward"),
+			Set:            getEnv("NFTABLES_SET", "blocked_ipv4"),
 		},
 		Processing: usecase.ProcessingConfig{
 			MaxConcurrency:   maxConcurrency,
@@ -110,12 +109,7 @@ func NewConfig(version string) (*Config, error) {
 			IPExpiryDuration: ipExpiryDuration,
 		},
 		Database: db.Config{
-			Host:     getEnv("DB_HOST", "localhost"),
-			Port:     getEnv("DB_PORT", "5432"),
-			DBName:   getEnv("DB_NAME", "router_manager"),
-			User:     getEnv("DB_USER", "postgres"),
-			Password: getEnv("DB_PASSWORD", ""),
-			SSLMode:  getEnv("DB_SSL_MODE", "disable"),
+			Path: getEnv("DB_PATH", "/etc/router-manager/router-manager.db"),
 		},
 	}
 
@@ -210,14 +204,23 @@ func validateConfig(cfg *Config) error {
 	if cfg.NFTables.CommandTimeout <= 0 {
 		return fmt.Errorf("nftables command timeout must be positive, got: %v", cfg.NFTables.CommandTimeout)
 	}
-	if cfg.NFTables.Family == "" {
-		return errors.New("nftables family cannot be empty")
+	// ipv4_addr型のsetを使用するため、ip/inetのみ対応
+	if cfg.NFTables.Family != "ip" && cfg.NFTables.Family != "inet" {
+		return fmt.Errorf("invalid nftables family: %s (must be 'ip' or 'inet')", cfg.NFTables.Family)
 	}
 	if cfg.NFTables.Table == "" {
 		return errors.New("nftables table cannot be empty")
 	}
 	if cfg.NFTables.Chain == "" {
 		return errors.New("nftables chain cannot be empty")
+	}
+	if cfg.NFTables.Set == "" {
+		return errors.New("nftables set cannot be empty")
+	}
+
+	// Validate database configuration
+	if cfg.Database.Path == "" {
+		return errors.New("database path cannot be empty")
 	}
 
 	// Validate domain timeout

@@ -128,9 +128,22 @@ func (uc *DomainBlockerUseCase) cleanupExpiredIPs(ctx context.Context) error {
 		return nil
 	}
 
+	// 同一IPを複数ドメインが共有している場合(CDN等)、他ドメインのブロックが解除されないよう、
+	// DBに残っているIPはnftablesから削除しない
+	referenced, err := uc.referencedIPs(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to get referenced IPs: %w", err)
+	}
+
 	uc.logger.Info("Removing nftables rules for expired IPs", slog.Int("count", len(expiredIPs)))
 
 	for _, domainIP := range expiredIPs {
+		if referenced[domainIP.IPAddress] {
+			uc.logger.Info("Expired IP is still used by another domain, keep blocking",
+				slog.String("domain", domainIP.DomainName),
+				slog.String("ip", domainIP.IPAddress))
+			continue
+		}
 		if err := uc.firewallManager.RemoveBlockRule(ctx, domainIP.IPAddress); err != nil {
 			uc.logger.Warn("Failed to remove nftables rule for expired IP",
 				slog.String("domain", domainIP.DomainName),
@@ -335,12 +348,7 @@ func (uc *DomainBlockerUseCase) addIP(ctx context.Context, domain, ip string) {
 	// Then add to database
 	if err := uc.domainRepo.CreateDomainIP(ctx, domain, ip); err != nil {
 		// If database insertion fails, try to remove the nftables rule
-		if rollbackErr := uc.firewallManager.RemoveBlockRule(ctx, ip); rollbackErr != nil {
-			uc.logger.Error("Failed to rollback nftables rule after database error",
-				slog.String("domain", domain),
-				slog.String("ip", ip),
-				slog.Any("error", rollbackErr))
-		}
+		uc.rollbackBlockRule(ctx, domain, ip)
 
 		uc.logger.Warn("Failed to create domain IP, continuing with others",
 			slog.String("domain", domain),
@@ -352,4 +360,39 @@ func (uc *DomainBlockerUseCase) addIP(ctx context.Context, domain, ip string) {
 	uc.logger.Info("Successfully added nftables rule and domain IP",
 		slog.String("domain", domain),
 		slog.String("ip", ip))
+}
+
+// rollbackBlockRule removes the IP from nftables unless another domain still uses it
+func (uc *DomainBlockerUseCase) rollbackBlockRule(ctx context.Context, domain, ip string) {
+	referenced, err := uc.referencedIPs(ctx)
+	if err != nil {
+		// 他ドメインのブロックを誤って解除しないよう、判定できない場合は解除しない
+		uc.logger.Error("Failed to check referenced IPs, skip rollback of nftables rule",
+			slog.String("domain", domain),
+			slog.String("ip", ip),
+			slog.Any("error", err))
+		return
+	}
+	if referenced[ip] {
+		return
+	}
+	if err := uc.firewallManager.RemoveBlockRule(ctx, ip); err != nil {
+		uc.logger.Error("Failed to rollback nftables rule after database error",
+			slog.String("domain", domain),
+			slog.String("ip", ip),
+			slog.Any("error", err))
+	}
+}
+
+// referencedIPs returns the set of IPs registered in the database
+func (uc *DomainBlockerUseCase) referencedIPs(ctx context.Context) (map[string]bool, error) {
+	domainIPs, err := uc.domainRepo.GetAllDomainIPs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	referenced := make(map[string]bool, len(domainIPs))
+	for _, domainIP := range domainIPs {
+		referenced[domainIP.IPAddress] = true
+	}
+	return referenced, nil
 }

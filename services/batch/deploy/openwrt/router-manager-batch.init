@@ -1,0 +1,33 @@
+#!/bin/sh /etc/rc.common
+# router-manager バッチサービスのprocd initスクリプト
+# 配置先: /etc/init.d/router-manager-batch
+# 起動時に1回実行し(再起動で消えたnftablesのブロック対象IPをDBから再登録)、以降はcronから毎時startで実行する
+# 実行中にstartした場合、procdは二重起動しない
+
+START=99
+STOP=10
+USE_PROCD=1
+
+PROG=/usr/local/bin/router-manager-batch
+
+start_service() {
+	procd_open_instance
+	procd_set_param command "$PROG"
+	# 設定は.envではなくここで環境変数として渡す
+	procd_set_param env \
+		ENV=prod \
+		LOG_LEVEL=info \
+		LOG_FORMAT=cloud \
+		DB_PATH=/etc/router-manager/router-manager.db \
+		DNS_SERVER=8.8.8.8 \
+		NFTABLES_DRY_RUN=false \
+		NFTABLES_FAMILY=inet \
+		NFTABLES_TABLE=router_manager \
+		NFTABLES_CHAIN=forward \
+		NFTABLES_SET=blocked_ipv4
+	# 1回実行して終了するバッチのためrespawnしない
+	# ログはlogreadで確認する
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}

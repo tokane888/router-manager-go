@@ -4,7 +4,6 @@ import (
 	"context"
 	"log"
 	"log/slog"
-	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -45,7 +44,7 @@ func main() {
 	defer database.Close()
 
 	// Initialize DNS resolver
-	dnsResolver := dns.NewDNSResolver(cfg.DNS, net.DefaultResolver, logger)
+	dnsResolver := dns.NewDNSResolver(cfg.DNS, dns.NewNetResolver(cfg.DNS.Server), logger)
 
 	// Initialize nftables manager
 	nftablesManager := firewall.NewNFTablesManager(cfg.NFTables, logger)

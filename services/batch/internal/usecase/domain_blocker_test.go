@@ -189,11 +189,34 @@ func Test_cleanupExpiredIPs(t *testing.T) {
 	tests := []struct {
 		name        string
 		expiredIPs  []db.DomainIP
+		remainIPs   []db.DomainIP // 期限切れIP削除後にDBに残っているIP
+		getAllErr   error
 		deleteErr   error
 		removeErr   error
 		wantRemoved []string
 		wantErr     bool
 	}{
+		{
+			name: "IP shared with another domain is kept",
+			expiredIPs: []db.DomainIP{
+				{DomainName: "example.com", IPAddress: "1.2.3.4"},
+				{DomainName: "example.com", IPAddress: "5.6.7.8"},
+			},
+			remainIPs: []db.DomainIP{
+				{DomainName: "example.net", IPAddress: "1.2.3.4"},
+			},
+			wantRemoved: []string{"5.6.7.8"},
+			wantErr:     false,
+		},
+		{
+			name: "GetAllDomainIPs error keeps all rules",
+			expiredIPs: []db.DomainIP{
+				{DomainName: "example.com", IPAddress: "1.2.3.4"},
+			},
+			getAllErr:   errors.New("db error"),
+			wantRemoved: nil,
+			wantErr:     true,
+		},
 		{
 			name: "removes nftables rules for expired IPs",
 			expiredIPs: []db.DomainIP{
@@ -227,7 +250,12 @@ func Test_cleanupExpiredIPs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			repo := &mockDomainRepo{deletedExpiredIPs: tt.expiredIPs, deleteExpiredErr: tt.deleteErr}
+			repo := &mockDomainRepo{
+				deletedExpiredIPs:  tt.expiredIPs,
+				deleteExpiredErr:   tt.deleteErr,
+				allIPs:             tt.remainIPs,
+				getAllDomainIPsErr: tt.getAllErr,
+			}
 			fw := &mockFirewallManager{removeErr: tt.removeErr}
 			uc := newTestUseCase(repo, fw, &mockDNSResolver{}, &mockRebootDetector{}, defaultConfig())
 
@@ -237,8 +265,8 @@ func Test_cleanupExpiredIPs(t *testing.T) {
 				assert.Error(t, err)
 			} else {
 				assert.NoError(t, err)
-				assert.Equal(t, tt.wantRemoved, fw.removedRules)
 			}
+			assert.Equal(t, tt.wantRemoved, fw.removedRules)
 		})
 	}
 }
@@ -344,4 +372,59 @@ func TestProcessAllDomains_noRebootSkipsApplyExistingBlocks(t *testing.T) {
 	assert.NoError(t, err)
 	// applyExistingIPBlocks should NOT have been called — no rules added for existing IPs
 	assert.Empty(t, fw.addedRules)
+}
+
+func Test_addIP(t *testing.T) {
+	tests := []struct {
+		name        string
+		allIPs      []db.DomainIP
+		getAllErr   error
+		createErr   error
+		addErr      error
+		wantAdded   []string
+		wantRemoved []string
+	}{
+		{
+			name:      "adds nftables rule and DB record",
+			wantAdded: []string{"1.2.3.4"},
+		},
+		{
+			name:      "AddBlockRule failure skips DB insert",
+			addErr:    errors.New("nft error"),
+			wantAdded: nil,
+		},
+		{
+			name:        "DB insert failure rolls back nftables rule",
+			createErr:   errors.New("db error"),
+			wantAdded:   []string{"1.2.3.4"},
+			wantRemoved: []string{"1.2.3.4"},
+		},
+		{
+			name:        "rollback is skipped if another domain uses the IP",
+			allIPs:      []db.DomainIP{{DomainName: "example.net", IPAddress: "1.2.3.4"}},
+			createErr:   errors.New("db error"),
+			wantAdded:   []string{"1.2.3.4"},
+			wantRemoved: nil,
+		},
+		{
+			name:        "rollback is skipped if referenced IPs cannot be retrieved",
+			getAllErr:   errors.New("db error"),
+			createErr:   errors.New("db error"),
+			wantAdded:   []string{"1.2.3.4"},
+			wantRemoved: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := &mockDomainRepo{allIPs: tt.allIPs, getAllDomainIPsErr: tt.getAllErr, createDomainIPErr: tt.createErr}
+			fw := &mockFirewallManager{addErr: tt.addErr}
+			uc := newTestUseCase(repo, fw, &mockDNSResolver{}, &mockRebootDetector{}, defaultConfig())
+
+			uc.addIP(context.Background(), "example.com", "1.2.3.4")
+
+			assert.Equal(t, tt.wantAdded, fw.addedRules)
+			assert.Equal(t, tt.wantRemoved, fw.removedRules)
+		})
+	}
 }

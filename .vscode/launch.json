@@ -30,7 +30,9 @@
       "mode": "auto",
       "program": "${workspaceFolder}/services/batch/cmd/batch",
       "cwd": "${workspaceFolder}/services/batch",
-      "env": {},
+      "env": {
+        "DB_PATH": "/tmp/router-manager/router-manager.db"
+      },
       "envFile": "${workspaceFolder}/services/batch/.env/.env.local",
       "args": [],
       "showLog": false // デバッガの詳細ログ出力。通常時はfalseで良い

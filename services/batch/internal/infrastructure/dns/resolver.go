@@ -31,6 +31,33 @@ type dnsResolverImpl struct {
 type DNSConfig struct {
 	Timeout       time.Duration
 	RetryAttempts int
+	// Server 問い合わせ先DNSサーバー(例: 8.8.8.8, 8.8.8.8:53)。空の場合はOSの設定(resolv.conf)に従う
+	// ルーター上ではresolv.confがローカルのdnsmasqを向いており、dnsmasqでブロック済みのドメインを名前解決できないため指定する
+	Server string
+}
+
+// NewNetResolver creates a resolver that queries the specified DNS server.
+// If server is empty, returns net.DefaultResolver
+func NewNetResolver(server string) NetResolver {
+	if server == "" {
+		return net.DefaultResolver
+	}
+	addr := normalizeServerAddr(server)
+	return &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, addr)
+		},
+	}
+}
+
+// normalizeServerAddr ポート番号が省略されている場合は53番を補完する
+func normalizeServerAddr(server string) string {
+	if _, _, err := net.SplitHostPort(server); err == nil {
+		return server
+	}
+	return net.JoinHostPort(server, "53")
 }
 
 func NewDNSResolver(cfg DNSConfig, resolver NetResolver, logger *slog.Logger) repository.DNSResolver {

@@ -3,7 +3,10 @@ package db
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -263,4 +266,168 @@ func Test_IntegrationWorkflow(t *testing.T) {
 	}
 	assert.Contains(t, remainingIPs, "192.168.1.11")
 	assert.NotContains(t, remainingIPs, "192.168.1.10")
+}
+
+func Test_UpdateDomainIPUpdatedAt(t *testing.T) {
+	testDB := SetupTestDB(t)
+	defer testDB.Cleanup(t)
+
+	ctx := context.Background()
+	base := time.Date(2026, 10, 18, 0, 0, 0, 0, time.UTC)
+	testDB.DB.now = func() time.Time { return base }
+	require.NoError(t, testDB.DB.CreateDomain(ctx, "example.com"))
+	require.NoError(t, testDB.DB.CreateDomainIP(ctx, "example.com", "192.0.2.1"))
+
+	tests := []struct {
+		name        string
+		domainName  string
+		ipAddress   string
+		expectError bool
+	}{
+		{name: "existing IP", domainName: "example.com", ipAddress: "192.0.2.1"},
+		{name: "non-existent IP", domainName: "example.com", ipAddress: "192.0.2.2", expectError: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			updated := base.Add(time.Hour)
+			testDB.DB.now = func() time.Time { return updated }
+
+			err := testDB.DB.UpdateDomainIPUpdatedAt(ctx, tt.domainName, tt.ipAddress)
+			if tt.expectError {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+
+			domainIPs, err := testDB.DB.GetDomainIPs(ctx, tt.domainName)
+			require.NoError(t, err)
+			require.Len(t, domainIPs, 1)
+			assert.True(t, domainIPs[0].CreatedAt.Equal(base))
+			assert.True(t, domainIPs[0].UpdatedAt.Equal(updated))
+		})
+	}
+}
+
+func Test_DeleteExpiredDomainIPs(t *testing.T) {
+	base := time.Date(2026, 10, 18, 0, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name        string
+		cutoff      time.Time
+		wantDeleted []string
+		wantRemain  []string
+	}{
+		{
+			name:        "cutoffより古いIPのみ削除",
+			cutoff:      base.Add(90 * time.Minute),
+			wantDeleted: []string{"192.0.2.1"},
+			wantRemain:  []string{"192.0.2.2"},
+		},
+		{
+			name:        "cutoffと同時刻のIPは削除しない",
+			cutoff:      base.Add(time.Hour),
+			wantDeleted: nil,
+			wantRemain:  []string{"192.0.2.1", "192.0.2.2"},
+		},
+		{
+			name:        "すべて期限切れ",
+			cutoff:      base.Add(3 * time.Hour),
+			wantDeleted: []string{"192.0.2.1", "192.0.2.2"},
+			wantRemain:  nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testDB := SetupTestDB(t)
+			defer testDB.Cleanup(t)
+			ctx := context.Background()
+
+			require.NoError(t, testDB.DB.CreateDomain(ctx, "example.com"))
+			testDB.DB.now = func() time.Time { return base.Add(time.Hour) }
+			require.NoError(t, testDB.DB.CreateDomainIP(ctx, "example.com", "192.0.2.1"))
+			testDB.DB.now = func() time.Time { return base.Add(2 * time.Hour) }
+			require.NoError(t, testDB.DB.CreateDomainIP(ctx, "example.com", "192.0.2.2"))
+
+			deleted, err := testDB.DB.DeleteExpiredDomainIPs(ctx, tt.cutoff)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tt.wantDeleted, ipAddresses(deleted))
+
+			remain, err := testDB.DB.GetAllDomainIPs(ctx)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tt.wantRemain, ipAddresses(remain))
+		})
+	}
+}
+
+// sqlite3 CLIから手動登録したドメインを読み込めること
+func Test_GetAllDomains_manualInsert(t *testing.T) {
+	testDB := SetupTestDB(t)
+	defer testDB.Cleanup(t)
+	ctx := context.Background()
+
+	_, err := testDB.DB.db.ExecContext(ctx, `INSERT INTO domains (domain_name) VALUES ('manual.example.com')`)
+	require.NoError(t, err)
+
+	domains, err := testDB.DB.GetAllDomains(ctx)
+	require.NoError(t, err)
+	require.Len(t, domains, 1)
+	assert.Equal(t, "manual.example.com", domains[0].DomainName)
+	assert.WithinDuration(t, time.Now(), domains[0].CreatedAt, time.Minute)
+}
+
+// ドメイン削除時に紐づくIPも削除されること
+func Test_deleteDomainCascade(t *testing.T) {
+	testDB := SetupTestDB(t)
+	defer testDB.Cleanup(t)
+	ctx := context.Background()
+
+	require.NoError(t, testDB.DB.CreateDomain(ctx, "example.com"))
+	require.NoError(t, testDB.DB.CreateDomainIP(ctx, "example.com", "192.0.2.1"))
+
+	_, err := testDB.DB.db.ExecContext(ctx, `DELETE FROM domains WHERE domain_name = 'example.com'`)
+	require.NoError(t, err)
+
+	domainIPs, err := testDB.DB.GetAllDomainIPs(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, domainIPs)
+}
+
+func Test_NewDB(t *testing.T) {
+	tests := []struct {
+		name        string
+		path        func(t *testing.T) string
+		expectError bool
+	}{
+		{name: "新規DBファイルを作成", path: func(t *testing.T) string { return filepath.Join(t.TempDir(), "new.db") }},
+		{name: "パスが空", path: func(*testing.T) string { return "" }, expectError: true},
+		{name: "ディレクトリが存在しない", path: func(t *testing.T) string { return filepath.Join(t.TempDir(), "none", "x.db") }, expectError: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := tt.path(t)
+			db, err := NewDB(Config{Path: path}, slog.New(slog.DiscardHandler))
+			if tt.expectError {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			defer db.Close()
+
+			// 既存DBを再度開いてもスキーマ作成でエラーにならないこと
+			db2, err := NewDB(Config{Path: path}, slog.New(slog.DiscardHandler))
+			require.NoError(t, err)
+			db2.Close()
+		})
+	}
+}
+
+func ipAddresses(domainIPs []DomainIP) []string {
+	var ips []string
+	for _, d := range domainIPs {
+		ips = append(ips, d.IPAddress)
+	}
+	return ips
 }

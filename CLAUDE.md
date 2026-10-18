@@ -32,12 +32,15 @@
 
 ### バッチサービス
 
-- 定期的に実行される処理
+- 起動時及び毎時実行される処理（procdのinitスクリプトをcronから`start`）
 - nftablesによってIPをブロックする対象のドメインは、DBへ手動で登録する（APIからは登録しない）
-- DBに登録されたドメインの名前解決を実行
-- 解決されたIPアドレスに基づいてnftablesルールを更新
-  - 新規IPの場合：DBに登録し、パケットフォワードをブロック
-  - 既存IPの場合：名前解決結果と比較し、必要に応じてルールを追加/削除
+  - 例: `sqlite3 /etc/router-manager/router-manager.db "INSERT INTO domains (domain_name) VALUES ('example.com');"`
+- DBに登録されたドメインの名前解決を実行（dnsmasqでブロック済みのドメインも解決できるよう`DNS_SERVER`へ直接問い合わせ）
+- 解決されたIPアドレスに基づいてnftablesのset（fw4とは独立した`inet router_manager`テーブル）を更新
+  - 新規IPの場合：DBに登録し、setへ追加してパケットフォワードをブロック
+  - 既存IPの場合：DBの最終確認日時を更新
+  - 一定期間名前解決結果に含まれないIP：DBから削除し、他ドメインで使用されていなければsetから削除
+  - 再起動後の初回実行時：DBに登録済みのIPをsetへ再登録
 
 ## 開発コマンド
 
@@ -51,9 +54,13 @@ DNSMASQ_BLOCKLIST_FILE=/tmp/router-manager/dnsmasq.blocklist.conf go run cmd/api
 # APIサービスのOpenWrtルーターへのデプロイ
 services/api/deploy/deploy.sh openwrt-one
 
-# バッチサービスの実行
+# バッチサービスの実行（nftablesの変更はデフォルトでdry run）
 cd services/batch
-go run cmd/batch/main.go
+mkdir -p /tmp/router-manager
+DB_PATH=/tmp/router-manager/router-manager.db go run cmd/batch/main.go
+
+# バッチサービスのOpenWrtルーターへのデプロイ
+services/batch/deploy/deploy.sh openwrt-one
 ```
 
 ### フォーマット
@@ -90,7 +97,7 @@ find . -name go.mod -exec dirname {} \; | xargs -I {} sh -c 'cd {} && go mod tid
 
 4. **モジュール境界**: 各サービスは独自の `go.mod` ファイルを持ち、開発中はローカルパッケージ用の `replace` ディレクティブを使用します。
 
-5. **設定管理**: 環境変数から設定を読み込みます。APIサービスは`.env`ファイルを使用せず、本番環境ではprocdのinitスクリプト（`services/api/deploy/openwrt/`）から環境変数を渡します。バッチサービスは現状godotenvで `.env/.env.{ENV}` ファイルを読み込みます。
+5. **設定管理**: 環境変数から設定を読み込みます。`.env`ファイルは使用せず、本番環境ではprocdのinitスクリプト（`services/*/deploy/openwrt/`）から環境変数を渡します。
 
 6. **構造化ログ**: すべてのサービスがlog/slogを使用した共有ロガーパッケージを使用し、本番環境で一貫したJSONログを出力します。
 
@@ -105,13 +112,13 @@ find . -name go.mod -exec dirname {} \; | xargs -I {} sh -c 'cd {} && go mod tid
 
 - OpenWrt（dnsmasq、nftablesが必要）
 - go 1.27.2以上
-- DBアクセス（詳細は各サービスの設定を参照）
+- DB: SQLite（`pkg/db`。DBファイルとテーブルはbatch起動時に自動作成）
 
 ## セキュリティ考慮事項
 
 - nftablesルールの変更には適切な権限が必要
 - dnsmasq設定の変更には管理者権限が必要
-- DBアクセス情報は環境変数で管理
+- DBファイルのパスは環境変数`DB_PATH`で指定
 
 ## ソース編集時の注意点
 

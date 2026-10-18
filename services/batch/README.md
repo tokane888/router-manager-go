@@ -1,14 +1,28 @@
 # Router Manager Batch Service
 
-定期的にドメインの名前解決を実行し、nftablesルールを更新するバッチサービスです。
+DBに登録されたドメインの名前解決を定期的に実行し、nftablesでIPをブロックするバッチサービスです。
 
 ## 概要
 
-このサービスは以下の処理を実行します：
+1. 再起動後の初回実行時、DBに登録済みのIPをnftablesのsetへ再登録
+2. DB(SQLite)に登録されたブロック対象ドメインの名前解決
+   - dnsmasqでブロック済みのドメインも解決できるよう、`DNS_SERVER`へ直接問い合わせる
+3. 解決されたIPアドレスをDBとnftablesのsetへ登録
+4. 一定期間名前解決結果に含まれないIPをDBとnftablesのsetから削除
 
-1. データベースに登録されたブロック対象ドメインの名前解決
-2. 解決されたIPアドレスの管理
-3. nftablesファイアウォールルールの自動更新
+nftablesはfw4とは独立したテーブルを使用し、初回実行時に自動作成します。
+
+```
+table inet router_manager {
+	set blocked_ipv4 {
+		type ipv4_addr
+	}
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		ip daddr @blocked_ipv4 counter drop
+	}
+}
+```
 
 ## ディレクトリ構成
 
@@ -16,148 +30,64 @@
 .
 ├── cmd/batch/          # エントリーポイント
 ├── internal/           # 内部実装
-├── debian/             # Debianパッケージ用ファイル
-│   ├── control         # パッケージメタデータ
-│   ├── rules           # ビルドルール  
-│   ├── *.service       # systemdユニットファイル
-│   └── *.default       # デフォルト設定
-├── deploy/             # 手動デプロイ用（開発用）
-└── Makefile           # ビルドタスク
-```
-
-## ビルド
-
-### 通常ビルド
-
-```bash
-make build
-# または
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o router-manager-batch cmd/batch/main.go
-```
-
-### Debianパッケージビルド
-
-```bash
-# .debファイルを生成
-make deb
-
-# または dpkg-buildpackageを直接使用
-dpkg-buildpackage -b -rfakeroot -us -uc --host-arch=arm64
+└── deploy/             # OpenWrtへのデプロイ
+    ├── deploy.sh       # ビルド・配置スクリプト
+    └── openwrt/        # procd initスクリプト
 ```
 
 ## デプロイ
 
-### Debianパッケージによるデプロイ（推奨）
-
 ```bash
-# パッケージのインストール
-sudo apt install ./router-manager-batch_*.deb
-
-# 設定の編集
-sudo nano /etc/default/router-manager-batch
-
-# サービスの有効化
-sudo systemctl enable router-manager-batch.timer
-sudo systemctl start router-manager-batch.timer
+services/batch/deploy/deploy.sh openwrt-one
 ```
 
-### 手動デプロイ
-
-```bash
-# デプロイスクリプトを実行
-sudo ./deploy/deploy.sh
-```
+- 起動時にprocdから1回実行される
+- cronから毎時0分に`/etc/init.d/router-manager-batch start`で実行される（実行中の場合は二重起動しない）
 
 ## 設定
 
-設定ファイルは `/etc/default/router-manager-batch` に配置されます。
+環境変数で設定します。本番環境ではprocdのinitスクリプト(`deploy/openwrt/router-manager-batch.init`)で指定します。
 
-主な設定項目：
-
-- `DB_*`: データベース接続設定
-- `NFTABLES_*`: nftables関連設定
-- `DNS_RESOLVER_*`: DNS解決設定
-- `LOG_*`: ログ設定
+| 環境変数                   | デフォルト                              | 説明                                           |
+| -------------------------- | --------------------------------------- | ---------------------------------------------- |
+| `ENV`                      | `local`                                 | `local` / `prod`                               |
+| `LOG_LEVEL`                | `info`                                  | `debug` / `info` / `warn` / `error`            |
+| `LOG_FORMAT`               | `local`                                 | `local` / `cloud`                              |
+| `DB_PATH`                  | `/etc/router-manager/router-manager.db` | SQLiteのDBファイル（起動時に自動作成）         |
+| `DNS_SERVER`               | `8.8.8.8`                               | 問い合わせ先DNSサーバー。空の場合はOSの設定    |
+| `DNS_TIMEOUT`              | `5s`                                    | 名前解決のタイムアウト                         |
+| `DNS_RETRY_ATTEMPTS`       | `3`                                     | 名前解決失敗時のリトライ回数                   |
+| `MAX_DNS_ITERATIONS`       | `5`                                     | 新しいIPが見つからなくなるまでの最大名前解決回数 |
+| `DNS_RETRY_INTERVAL`       | `60s`                                   | 繰り返し名前解決する間隔                       |
+| `IP_EXPIRY_DURATION`       | `24h`                                   | 名前解決結果に含まれないIPを削除するまでの期間 |
+| `NFTABLES_DRY_RUN`         | `true`                                  | `true`の場合nftablesを変更しない               |
+| `NFTABLES_COMMAND_TIMEOUT` | `10s`                                   | nftコマンドのタイムアウト                      |
+| `NFTABLES_FAMILY`          | `inet`                                  | `ip` / `inet`                                  |
+| `NFTABLES_TABLE`           | `router_manager`                        | テーブル名                                     |
+| `NFTABLES_CHAIN`           | `forward`                               | チェーン名                                     |
+| `NFTABLES_SET`             | `blocked_ipv4`                          | ブロック対象IPのset名                          |
 
 ## 開発
 
-### テスト実行
-
 ```bash
-make test
-# または
-go test -v ./...
-```
+# テスト
+go test ./...
 
-### 開発環境での実行
-
-```bash
-make dev-run
-# または
-go run cmd/batch/main.go
-```
-
-### リンティング
-
-```bash
-make lint
-# または
-golangci-lint run ./...
-```
-
-### コードフォーマット
-
-```bash
-make fmt
+# ローカル実行（nftablesはdry run）
+mkdir -p /tmp/router-manager
+DB_PATH=/tmp/router-manager/router-manager.db go run ./cmd/batch
 ```
 
 ## トラブルシューティング
 
-### ログの確認
-
 ```bash
-# サービスログ
-sudo journalctl -u router-manager-batch.service -f
+# ログの確認
+logread -e router-manager-batch
 
-# タイマーの状態
-sudo systemctl status router-manager-batch.timer
-```
+# ブロック中のIP確認（counterでブロックしたパケット数も確認できる）
+nft list table inet router_manager
 
-### 権限エラーが発生する場合
-
-```bash
-# nftables操作権限の確認
-getcap /usr/local/bin/router-manager-batch
-
-# 必要に応じて権限を再設定
-sudo setcap 'cap_net_admin,cap_net_raw+ep' /usr/local/bin/router-manager-batch
-```
-
-### データベース接続エラー
-
-```bash
-# PostgreSQLの状態確認
-cd /opt/router-manager
-sudo docker-compose ps
-
-# PostgreSQLログの確認
-sudo docker-compose logs postgres
-```
-
-## systemdユニット
-
-- **router-manager-batch.service**: バッチ処理を実行するサービス
-- **router-manager-batch.timer**: 毎時0分に実行するタイマー
-
-### 手動実行
-
-```bash
-sudo systemctl start router-manager-batch.service
-```
-
-### タイマーの無効化
-
-```bash
-sudo systemctl stop router-manager-batch.timer
-sudo systemctl disable router-manager-batch.timer
+# DBの登録内容確認（sqlite3 CLIは`apk add sqlite3-cli`でインストール）
+sqlite3 /etc/router-manager/router-manager.db "SELECT * FROM domains;"
+sqlite3 /etc/router-manager/router-manager.db "SELECT * FROM domain_ips;"
 ```

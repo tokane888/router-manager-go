@@ -157,3 +157,38 @@ func (m *mockResolver) LookupIP(ctx context.Context, network, host string) ([]ne
 
 	return m.ipv4Results, m.ipv4Error
 }
+
+func Test_normalizeServerAddr(t *testing.T) {
+	tests := []struct {
+		name   string
+		server string
+		want   string
+	}{
+		{name: "IPv4 without port", server: "8.8.8.8", want: "8.8.8.8:53"},
+		{name: "IPv4 with port", server: "8.8.8.8:5353", want: "8.8.8.8:5353"},
+		{name: "IPv6 without port", server: "2001:4860:4860::8888", want: "[2001:4860:4860::8888]:53"},
+		{name: "IPv6 with port", server: "[2001:4860:4860::8888]:53", want: "[2001:4860:4860::8888]:53"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, normalizeServerAddr(tt.server))
+		})
+	}
+}
+
+func TestNewNetResolver(t *testing.T) {
+	tests := []struct {
+		name        string
+		server      string
+		wantDefault bool
+	}{
+		{name: "empty server uses default resolver", server: "", wantDefault: true},
+		{name: "specified server uses custom resolver", server: "8.8.8.8", wantDefault: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := NewNetResolver(tt.server)
+			assert.Equal(t, tt.wantDefault, r == net.DefaultResolver)
+		})
+	}
+}

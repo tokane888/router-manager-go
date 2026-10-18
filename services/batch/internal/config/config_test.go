@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/tokane888/router-manager-go/pkg/db"
 	"github.com/tokane888/router-manager-go/pkg/logger"
 	"github.com/tokane888/router-manager-go/services/batch/internal/infrastructure/dns"
 	"github.com/tokane888/router-manager-go/services/batch/internal/infrastructure/firewall"
@@ -36,9 +37,13 @@ func validConfig() *Config {
 		},
 		NFTables: firewall.NFTablesManagerConfig{
 			CommandTimeout: 10 * time.Second,
-			Family:         "ip",
-			Table:          "filter",
-			Chain:          "OUTPUT",
+			Family:         "inet",
+			Table:          "router_manager",
+			Chain:          "forward",
+			Set:            "blocked_ipv4",
+		},
+		Database: db.Config{
+			Path: "/tmp/router-manager.db",
 		},
 	}
 }
@@ -95,6 +100,18 @@ func Test_validateConfig(t *testing.T) {
 			},
 			wantErr:     true,
 			errContains: "invalid log format",
+		},
+		{
+			name: "empty database path",
+			args: args{
+				cfg: func() *Config {
+					cfg := validConfig()
+					cfg.Database.Path = ""
+					return cfg
+				}(),
+			},
+			wantErr:     true,
+			errContains: "database path cannot be empty",
 		},
 		{
 			name: "invalid max concurrency - zero",
@@ -178,7 +195,19 @@ func Test_validateConfig(t *testing.T) {
 				}(),
 			},
 			wantErr:     true,
-			errContains: "nftables family cannot be empty",
+			errContains: "invalid nftables family",
+		},
+		{
+			name: "unsupported nftables family",
+			args: args{
+				cfg: func() *Config {
+					cfg := validConfig()
+					cfg.NFTables.Family = "ip6"
+					return cfg
+				}(),
+			},
+			wantErr:     true,
+			errContains: "invalid nftables family",
 		},
 		{
 			name: "empty nftables table",
@@ -203,6 +232,18 @@ func Test_validateConfig(t *testing.T) {
 			},
 			wantErr:     true,
 			errContains: "nftables chain cannot be empty",
+		},
+		{
+			name: "empty nftables set",
+			args: args{
+				cfg: func() *Config {
+					cfg := validConfig()
+					cfg.NFTables.Set = ""
+					return cfg
+				}(),
+			},
+			wantErr:     true,
+			errContains: "nftables set cannot be empty",
 		},
 		{
 			name: "invalid domain timeout",
