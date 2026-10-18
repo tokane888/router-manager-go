@@ -129,6 +129,12 @@ find . -name go.mod -exec dirname {} \; | xargs -I {} sh -c 'cd {} && go mod tid
 - 基本的にテーブル駆動方式で記載
 - 単一の関数をテストするテストは`Test_validateConfig()`のように`Test_`の後に関数名を記載する形の関数名にする
 
+## git
+
+- commit文は下記のようなconventional commit形式で、日本語で記載
+  - `chore: CLAUDE.mdから冗長な記載を削除`
+  - `feat: xx API追加`
+
 ## その他
 
 - 作業中に作成したテスト用スクリプト・cron・出力ファイルなどの残骸は、中身と参照元を確認して残骸と判断できれば削除し、報告すること
