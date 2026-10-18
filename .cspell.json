@@ -33,6 +33,7 @@
     "getent",
     "goarch",
     "gonic",
+    "gocritic",
     "godotenv",
     "gofumpt",
     "golangci",
