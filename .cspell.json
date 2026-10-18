@@ -15,6 +15,7 @@
     "adpyke",
     "anthropics",
     "azuretools",
+    "blocklist",
     "buildinfo",
     "buildpackage",
     "daddr",
@@ -66,7 +67,9 @@
     "plpgsql",
     "postinst",
     "prerm",
+    "procd",
     "psql",
+    "restarter",
     "rfakeroot",
     "setcap",
     "shellcheck",
@@ -80,7 +83,8 @@
     "tokane",
     "usecase",
     "usermod",
-    "yzhang"
+    "yzhang",
+    "zoneinfo"
   ],
   "ignoreRegExpList": [
     "[０-９Ａ-Ｚａ-ｚぁ-んァ-ヶ亜-熙纊-黑]+" // 日本語に対してspell checkが正常に機能しないのでcheck対象から除外

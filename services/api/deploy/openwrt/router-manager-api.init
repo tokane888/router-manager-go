@@ -1,0 +1,29 @@
+#!/bin/sh /etc/rc.common
+# router-manager APIサービスのprocd initスクリプト
+# 配置先: /etc/init.d/router-manager-api
+
+START=99
+STOP=10
+USE_PROCD=1
+
+PROG=/usr/local/bin/router-manager-api
+
+start_service() {
+	procd_open_instance
+	procd_set_param command "$PROG"
+	# 設定は.envではなくここで環境変数として渡す
+	procd_set_param env \
+		ENV=prod \
+		LOG_LEVEL=info \
+		LOG_FORMAT=cloud \
+		API_PORT=8000 \
+		DNSMASQ_BLOCKLIST_FILE=/etc/router-manager/dnsmasq.blocklist.conf \
+		DNSMASQ_DRY_RUN=false \
+		SSH_BOOT_RESERVATION_FILE=/var/lib/router-manager/ssh_boot_reservation \
+		TIMEZONE=Asia/Tokyo
+	procd_set_param respawn
+	# ログはlogreadで確認する
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}

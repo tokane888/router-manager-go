@@ -44,9 +44,12 @@
 ### サービスの実行
 
 ```bash
-# APIサービスの実行
+# APIサービスの実行（設定は環境変数で指定。dnsmasqの再起動はデフォルトでdry run）
 cd services/api
-go run cmd/api/main.go
+DNSMASQ_BLOCKLIST_FILE=/tmp/router-manager/dnsmasq.blocklist.conf go run cmd/api/main.go
+
+# APIサービスのOpenWrtルーターへのデプロイ
+services/api/deploy/deploy.sh openwrt-one
 
 # バッチサービスの実行
 cd services/batch
@@ -87,7 +90,7 @@ find . -name go.mod -exec dirname {} \; | xargs -I {} sh -c 'cd {} && go mod tid
 
 4. **モジュール境界**: 各サービスは独自の `go.mod` ファイルを持ち、開発中はローカルパッケージ用の `replace` ディレクティブを使用します。
 
-5. **設定管理**: godotenvを使用して `.env/.env.{ENV}` ファイルから環境固有の設定を読み込みます。
+5. **設定管理**: 環境変数から設定を読み込みます。APIサービスは`.env`ファイルを使用せず、本番環境ではprocdのinitスクリプト（`services/api/deploy/openwrt/`）から環境変数を渡します。バッチサービスは現状godotenvで `.env/.env.{ENV}` ファイルを読み込みます。
 
 6. **構造化ログ**: すべてのサービスがlog/slogを使用した共有ロガーパッケージを使用し、本番環境で一貫したJSONログを出力します。
 

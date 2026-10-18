@@ -11,8 +11,15 @@
       "mode": "auto",
       "program": "${workspaceFolder}/services/api/cmd/api",
       "cwd": "${workspaceFolder}/services/api",
-      "env": {},
-      "envFile": "${workspaceFolder}/services/api/.env/.env.local",
+      // ローカル開発用の設定。dnsmasqの再起動はDNSMASQ_DRY_RUNのデフォルト(true)でスキップされる
+      "env": {
+        "ENV": "local",
+        "LOG_LEVEL": "debug",
+        "LOG_FORMAT": "local",
+        "API_PORT": "8000",
+        "DNSMASQ_BLOCKLIST_FILE": "/tmp/router-manager/dnsmasq.blocklist.conf",
+        "SSH_BOOT_RESERVATION_FILE": "/tmp/router-manager/ssh_boot_reservation"
+      },
       "args": [],
       "showLog": false // デバッガの詳細ログ出力。通常時はfalseで良い
     },
