@@ -109,17 +109,9 @@ find . -name go.mod -exec dirname {} \; | xargs -I {} sh -c 'cd {} && go mod tid
 - dnsmasq設定の変更には管理者権限が必要
 - DBアクセス情報は環境変数で管理
 
-## 開発環境構築
-
-1. DevContainerの起動
-2. Git hooksの登録: `lefthook install`
-3. 環境変数の設定（`.env`ファイルの作成）
-4. 必要な権限の確認（nftables、dnsmasq操作権限）
-
 ## ソース編集時の注意点
 
-- 対応するソースが残っている状態で日本語のコメントのみを消去しない
-- github issueで修正を行い`git commit`する場合、timezoneはJSTを使用
+- コメントに対応するソースが残っている状態で日本語のコメントのみを消去しない
 
 ## 動作確認
 
