@@ -65,7 +65,7 @@ func NewConfig(version string) (*Config, error) {
 			RestartTimeout: restartTimeout,
 		},
 		Reservation: reservation.Config{
-			FilePath: getEnv("SSH_BOOT_RESERVATION_FILE", "/var/lib/router-manager/ssh_boot_reservation"),
+			FilePath: getEnv("SSH_BOOT_RESERVATION_FILE", "/etc/router-manager/ssh_boot_reservation"),
 		},
 		SSHReservation: usecase.SSHReservationConfig{
 			Location: location,

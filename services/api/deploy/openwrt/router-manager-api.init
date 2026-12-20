@@ -19,7 +19,7 @@ start_service() {
 		API_PORT=8000 \
 		DNSMASQ_BLOCKLIST_FILE=/etc/router-manager/dnsmasq.blocklist.conf \
 		DNSMASQ_DRY_RUN=false \
-		SSH_BOOT_RESERVATION_FILE=/var/lib/router-manager/ssh_boot_reservation \
+		SSH_BOOT_RESERVATION_FILE=/etc/router-manager/ssh_boot_reservation \
 		TIMEZONE=Asia/Tokyo
 	procd_set_param respawn
 	# ログはlogreadで確認する

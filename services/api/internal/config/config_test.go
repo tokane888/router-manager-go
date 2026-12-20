@@ -19,7 +19,7 @@ func validTestConfig() *Config {
 			RestartTimeout: 30 * time.Second,
 		},
 		Reservation: reservation.Config{
-			FilePath: "/var/lib/router-manager/ssh_boot_reservation",
+			FilePath: "/etc/router-manager/ssh_boot_reservation",
 		},
 	}
 }
